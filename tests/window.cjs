@@ -12,7 +12,7 @@ app.setPath(
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const rows = {
   youtube:
-    '<yt-live-chat-text-message-renderer><b id="author-name">Alice</b><span id="message">Sample from YouTube</span><div id="menu-button"><button onclick="document.body.dataset.open=1">Menu</button></div></yt-live-chat-text-message-renderer>',
+    '<yt-live-chat-text-message-renderer id="yt1"><b id="author-name">Alice</b><span id="message">Sample from YouTube</span><div id="menu-button"><button onclick="document.body.dataset.open=1">Menu</button></div></yt-live-chat-text-message-renderer>',
   twitch:
     '<div class="chat-line__message" data-id="m1"><span class="chat-author__display-name" onclick="document.body.dataset.open=1">Bob</span><span class="text-fragment">Sample from Twitch</span></div>',
   kick: '<div id="chatroom-messages"><div data-index="1"><button title="Carl" onclick="document.body.dataset.open=1">Carl</button>: Sample from Kick</div></div>'
@@ -60,15 +60,20 @@ async function run() {
     assert.equal(panes.get('video').p, 'twitch');
     await click('[aria-label="Channels"]');
     await until(() => js('!!document.querySelector("form")'), 'restored settings');
-    assert.deepEqual(await js('Array.from(document.querySelectorAll("form input"),n=>n.value)'), [
-      '',
-      'https://www.twitch.tv/Sample',
-      'https://kick.com/Other-Channel/'
-    ]);
+    assert.deepEqual(
+      await js('Array.from(document.querySelectorAll("form .entry input"),n=>n.value)'),
+      ['', 'https://www.twitch.tv/Sample', 'https://kick.com/Other-Channel/']
+    );
     console.log('PASS. Fresh process restored Twitch and Kick without the old YouTube stream.');
     return;
   }
   await until(() => js('!!document.querySelector("form")'), 'setup');
+  await click('details summary');
+  assert.ok(await js('!!document.querySelector(".preview svg[aria-label=\\"YouTube member\\"]")'));
+  assert.equal(await js('document.querySelector(".preview small")'), null);
+  await click('details input[type=checkbox]');
+  await until(() => js('!!document.querySelector("details code")'), 'overlay enabled');
+  const overlayURL = await js('document.querySelector("details code").textContent');
   await click('.signin');
   await until(
     () => panes.has('account') && panes.get('account').view.getBounds().width > 800,
@@ -88,6 +93,58 @@ async function run() {
     () => panes.size === 4 && [...panes.values()].every((o) => o.view.getBounds().y > 20),
     'four docked panels'
   );
+  const obs = new BrowserWindow({ show: false, webPreferences: { partition: 'test-obs' } });
+  const browser = obs.webContents;
+  browser.on('console-message', (e) => {
+    if (e.level === 'error') console.error(e.message);
+  });
+  browser.session.protocol.handle(
+    'https',
+    () =>
+      new Response(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><circle cx="16" cy="16" r="16" fill="red"/></svg>',
+        { headers: { 'Content-Type': 'image/svg+xml' } }
+      )
+  );
+  await obs.loadURL(overlayURL);
+  const read = (code) => browser.executeJavaScript(code);
+  await until(() => read('document.querySelectorAll(".card").length===3'), 'OBS all platforms');
+  assert.equal(
+    await read('getComputedStyle(document.documentElement).backgroundColor'),
+    'rgba(0, 0, 0, 0)'
+  );
+  await panes
+    .get('youtube')
+    .wc.executeJavaScript(
+      `document.querySelector('#message').insertAdjacentHTML('beforeend','<img alt=":win_one:" src="https://yt3.ggpht.com/test">')`
+    );
+  await until(
+    () => read('document.querySelector(".emote")?.naturalWidth===32'),
+    'YouTube custom emoji'
+  );
+  assert.equal(await read('document.querySelectorAll(".card").length'), 3);
+  await obs.loadURL(overlayURL);
+  await until(() => read('document.querySelectorAll(".card").length===3'), 'OBS reconnect');
+  await click('[aria-label="Channels"]');
+  await until(() => js('!!document.querySelector("details")'), 'overlay settings');
+  await js(
+    `{const slider=document.querySelector('details input[type=range]');slider.value='27';slider.dispatchEvent(new Event('input',{bubbles:true}))}`
+  );
+  await until(
+    () => read('getComputedStyle(document.querySelector(".stack")).gap==="27px"'),
+    'live style change'
+  );
+  await click('[aria-label="Back to chat"]');
+  await panes
+    .get('youtube')
+    .wc.executeJavaScript("document.querySelector('#yt1').setAttribute('is-deleted','')");
+  await until(() => read('document.querySelectorAll(".card").length===2'), 'OBS deletion');
+  await panes
+    .get('youtube')
+    .wc.executeJavaScript("document.querySelector('#yt1').removeAttribute('is-deleted')");
+  await until(() => read('document.querySelectorAll(".card").length===3'), 'OBS restored');
+  obs.destroy();
+  console.log('PASS. Transparent OBS page, merged sources and YouTube image.');
   const initial = panes.get('video').wc;
 
   await until(

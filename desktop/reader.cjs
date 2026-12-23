@@ -37,19 +37,66 @@
     lastReady;
   const q = (node, sel) => node.querySelector(sel);
   const clean = (str) => (str || '').replace(/\s+/g, ' ').trim();
-  function text(node) {
-    if (!node) return '';
-    if (node.nodeType === 3) return node.nodeValue;
-    if (node.nodeName === 'IMG')
-      return node.getAttribute('alt') || node.getAttribute('title') || '';
-    if (['BUTTON', 'SVG', 'STYLE', 'SCRIPT'].includes(node.nodeName) || node.hidden) return '';
-    return Array.from(node.childNodes, text).join('');
+  function image(node) {
+    const alt = clean(
+      node.alt ||
+        node.title ||
+        node.getAttribute('aria-label') ||
+        node.getAttribute('shared-tooltip-text')
+    ).slice(0, 100);
+    for (const candidate of [
+      node.getAttribute('data-src'),
+      node.currentSrc,
+      node.src,
+      node.getAttribute('srcset')?.split(' ')[0]
+    ]) {
+      if (!candidate || !/^https:\/\/|^\/\//i.test(candidate)) continue;
+      try {
+        const url = new URL(candidate, location.href);
+        if (
+          url.protocol === 'https:' &&
+          url.href.length < 2048 &&
+          !url.username &&
+          !url.password &&
+          /\.(ytimg\.com|ggpht\.com|googleusercontent\.com|youtube\.com|jtvnw\.net|twitchcdn\.net|kick\.com|kickcdn\.com|7tv\.app|betterttv\.net|frankerfacez\.com)$/.test(
+            url.hostname
+          )
+        )
+          return { src: url.href, alt };
+      } catch {}
+    }
+    return { alt };
+  }
+  function fragments(nodes) {
+    const parts = [];
+    let remaining = 2000;
+    function visit(node) {
+      if (!node || remaining <= 0 || parts.length >= 150) return;
+      if (node.nodeType === 3) {
+        const str = node.nodeValue.slice(0, remaining);
+        remaining -= str.length;
+        parts.push(str);
+      } else if (node.nodeName === 'IMG') {
+        const img = image(node);
+        parts.push(img.src ? img : img.alt);
+        remaining -= img.alt.length || 1;
+      } else if (
+        !node.hidden &&
+        (node.nodeName !== 'BUTTON' || node.querySelector('img[alt]')) &&
+        !['SVG', 'STYLE', 'SCRIPT'].includes(node.nodeName.toUpperCase())
+      )
+        node.childNodes.forEach(visit);
+    }
+    nodes.forEach(visit);
+    return parts;
   }
   function afterAuthor(row, author) {
     const range = document.createRange();
     range.selectNodeContents(row);
     range.setStartAfter(author);
-    return text(range.cloneContents()).replace(/^\s*:\s*/, '');
+    const parts = fragments([range.cloneContents()]);
+    if (typeof parts[0] === 'string') parts[0] = parts[0].replace(/^\s*:\s*/, '');
+    return parts;
   }
   function authorElement(row) {
     if (yt || twitch) return q(row, authors);
@@ -73,30 +120,28 @@
         row,
         '.chat-line__message--deleted,[data-a-target="chat-deleted-message-placeholder"],[data-testid="deleted-message"]'
       );
-    let body;
-    if (yt) body = text(q(row, '#message')) || text(q(row, '#header-subtext, #sticker'));
-    else if (twitch) {
-      const parts = row.querySelectorAll(
-        '.text-fragment,.mention-fragment,.link-fragment,img.chat-image,[data-a-target="chat-message-text"],[data-a-target="emote-name"] img'
+    let parts;
+    if (yt) {
+      parts = fragments([q(row, '#message')]);
+      if (!parts.length) parts = fragments([q(row, '#sticker') || q(row, '#header-subtext')]);
+    } else if (twitch) {
+      const selector =
+        '.text-fragment,.mention-fragment,.link-fragment,img.chat-image,[data-a-target="chat-message-text"],[data-a-target="emote-name"] img';
+      const nodes = [...row.querySelectorAll(selector)].filter(
+        (n) => !n.parentElement.closest(selector)
       );
-      body =
-        Array.from(parts)
-          .filter(
-            (n) =>
-              !n.parentElement.closest(
-                '.text-fragment,.mention-fragment,.link-fragment,[data-a-target="chat-message-text"]'
-              )
-          )
-          .map(text)
-          .join('') || afterAuthor(row, el);
+      parts = nodes.length ? fragments(nodes) : afterAuthor(row, el);
     } else {
       const content = q(
         row,
         '[data-testid="chat-entry-content"],.chat-entry-content,[data-testid="chat-message-content"]'
       );
-      body = content && !content.contains(el) ? text(content) : afterAuthor(row, el);
+      parts = content && !content.contains(el) ? fragments([content]) : afterAuthor(row, el);
     }
-    body = clean(body).slice(0, 2000);
+    const body = clean(parts.map((p) => (typeof p === 'string' ? p : p.alt || '🖼')).join('')).slice(
+      0,
+      2000
+    );
     const removed =
       gone ||
       /^(<message deleted>|message deleted|this message (was|has been) deleted\.?)$/i.test(body);
@@ -114,7 +159,73 @@
       (yt ? row.id : twitch ? row.getAttribute('data-id') : '') ||
       undefined;
     const token = nativeId || row.id || row.getAttribute('data-index') || '';
-    return { author, body: removed ? '' : body, removed, login, role, token, nativeId };
+    const color = getComputedStyle(el).color;
+    // Keep review queues out of the public browser source.
+    const held = !!row.closest(
+      '[is-held-for-review],[held-for-review],yt-live-chat-moderation-message-renderer,[data-a-target="automod-message"],[data-testid="held-message"]'
+    );
+    const badges = [];
+    for (const node of row.querySelectorAll('img,yt-live-chat-author-badge-renderer,svg')) {
+      if (badges.length >= 10) break;
+      if (yt && !node.closest('#author-badges,yt-live-chat-author-badge-renderer')) continue;
+      if (!yt && !(node.compareDocumentPosition(el) & 4)) continue;
+      if (
+        node.closest(
+          '#author-photo,[data-a-target="chat-line-timestamp"],[data-a-target*="mod-action"],[data-a-target*="moderation"]'
+        )
+      )
+        continue;
+      if (
+        node.closest('button') &&
+        !node.closest('[class*="badge"],[data-a-target*="badge"],[data-testid*="badge"]')
+      )
+        continue;
+      if (node.parentElement.closest('yt-live-chat-author-badge-renderer')) continue;
+      const img = node.matches('img') ? node : q(node, 'img');
+      const badge = img
+        ? image(img)
+        : {
+            alt: clean(
+              node.getAttribute('aria-label') ||
+                node.getAttribute('tooltip-text') ||
+                node.getAttribute('title') ||
+                q(node, 'title')?.textContent
+            ).slice(0, 80)
+          };
+      if (yt && node.matches('yt-live-chat-author-badge-renderer')) {
+        const label = clean(
+          node.getAttribute('aria-label') ||
+            node.getAttribute('tooltip-text') ||
+            node.getAttribute('shared-tooltip-text')
+        ).slice(0, 100);
+        if (node.getAttribute('type') === 'member' || /\bmember\b/i.test(label))
+          badge.member = true;
+        badge.alt = label || badge.alt || (badge.member ? 'Member' : '');
+      }
+      const svg = node.matches('svg') ? node : q(node, 'svg');
+      if (!img && svg) {
+        const path = [...svg.querySelectorAll('path')].map((p) => p.getAttribute('d')).join(' ');
+        if (path && path.length < 5000 && /^[a-z0-9., +\\-]+$/i.test(path)) {
+          badge.path = path;
+          badge.viewBox = svg.getAttribute('viewBox') || '0 0 24 24';
+          badge.fill = getComputedStyle(q(svg, 'path')).fill || getComputedStyle(svg).color;
+        }
+      }
+      if (badge.src || badge.alt || badge.path) badges.push(badge);
+    }
+    return {
+      held,
+      color,
+      badges,
+      parts: !removed && parts.some((p) => typeof p !== 'string') ? parts : undefined,
+      author,
+      body: removed ? '' : body,
+      removed,
+      login,
+      role,
+      token,
+      nativeId
+    };
   }
   function validPage() {
     return (
@@ -158,8 +269,11 @@
         row.removeAttribute('data-moderator-selected');
         highlight = null;
       }
-      const data = read(row),
-        old = previous.get(row);
+      const old = previous.get(row);
+      let data = read(row);
+      if (!data && old && row.matches('[is-deleted],[deleted]')) {
+        data = { ...old.item, removed: true, body: '', parts: undefined };
+      }
       if (!data) continue;
       if (
         old &&
@@ -167,14 +281,18 @@
         data.token === old.item.token &&
         data.body === old.item.body &&
         data.removed === old.item.removed &&
-        data.login === old.item.login
+        data.login === old.item.login &&
+        JSON.stringify(data) === old.signature
       )
         continue;
       const same =
-        old && old.item.author === data.author && old.item.token === data.token && data.removed;
+        old &&
+        old.item.author === data.author &&
+        old.item.token === data.token &&
+        (data.removed || data.body === old.item.body || (yt && data.nativeId));
       const id = same ? old.item.id : reader + '-' + ++counter;
       const item = { id, time: same ? old.item.time : Date.now(), ...data };
-      const rec = { row, item };
+      const rec = { row, item, signature: JSON.stringify(data) };
       records.set(id, rec);
       previous.set(row, rec);
       items.push(item);
@@ -206,6 +324,13 @@
         characterData: true,
         attributes: true,
         attributeFilter: [
+          'is-held-for-review',
+          'held-for-review',
+          'src',
+          'srcset',
+          'data-src',
+          'alt',
+          'author-type',
           'is-deleted',
           'deleted',
           'data-index',
@@ -218,6 +343,43 @@
       setInterval(() => {
         if (validPage()) emit([], !!(q(document, root) || q(document, rows)));
       }, 5000);
+      if (yt) {
+        let tries = 0,
+          opened = false;
+        const interval = setInterval(() => {
+          if (++tries > 30 || !validPage()) {
+            clearInterval(interval);
+            return;
+          }
+          const menu = q(
+            document,
+            'yt-live-chat-header-renderer :is(yt-sort-filter-sub-menu-renderer,#view-selector,yt-dropdown-menu)'
+          );
+          if (!menu) return;
+          const label = clean(
+            q(menu, '#label,#label-text,.dropdown-trigger-text,#trigger')?.textContent
+          );
+          if (/^live chat$/i.test(label)) {
+            clearInterval(interval);
+            return;
+          }
+          if (!opened && /^top chat$/i.test(label)) {
+            q(menu, '#trigger,button,tp-yt-paper-button')?.click();
+            opened = true;
+          }
+          if (opened) {
+            const live = [
+              ...menu.querySelectorAll(
+                'tp-yt-paper-item,a,[role="option"],yt-list-item-view-model,yt-dropdown-menu-item-renderer'
+              )
+            ].find((n) => /^live chat\b/i.test(clean(n.textContent)));
+            if (live) {
+              live.click();
+              clearInterval(interval);
+            }
+          }
+        }, 400);
+      }
       queue(document.body);
       flush(true);
     } else

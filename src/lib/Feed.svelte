@@ -2,7 +2,7 @@
   import { tick } from 'svelte';
   import ArrowDown from '@lucide/svelte/icons/arrow-down';
   import Ellipsis from '@lucide/svelte/icons/ellipsis';
-  import ShieldCheck from '@lucide/svelte/icons/shield-check';
+  import Rich from './Rich.svelte';
   import Settings2 from '@lucide/svelte/icons/settings-2';
   import Brand from './Brand.svelte';
   import { names, messageKey, type Message, type Platform } from './chats';
@@ -125,9 +125,7 @@
           <span class="source"><Brand p={msg.platform} size={15} />{names[msg.platform]}</span>
         {/if}
         <span class="words">
-          {#if /moderator|owner|broadcaster/i.test(msg.role || '')}<ShieldCheck size={14} />{/if}
-          <b style:color={color(msg.author)}><bdi>{msg.author}</bdi></b>
-          <bdi>{msg.removed ? 'Message removed' : msg.body}</bdi>
+          <Rich {msg} fallback={color(msg.author)} />
         </span>
         {#if archived}<small>History</small>{:else}<span class="more">
             <Ellipsis size={18} />

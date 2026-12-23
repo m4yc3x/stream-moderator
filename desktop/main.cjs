@@ -15,6 +15,7 @@ app.setName('Stream Moderator');
 protocol.registerSchemesAsPrivileged([
   { scheme: 'studio', privileges: { standard: true, secure: true, supportFetchAPI: true } }
 ]);
+const { createOverlay, media } = require('./overlay.cjs');
 const origin = 'studio://dashboard';
 const root = resolve(__dirname, '../build');
 function serve() {
@@ -27,7 +28,9 @@ function serve() {
     const headers = new Headers(response.headers);
     headers.set(
       'Content-Security-Policy',
-      "default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-src 'none'; base-uri 'none'"
+      "default-src 'self'; img-src 'self' " +
+        media +
+        "; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-src 'none'; base-uri 'none'"
     );
     return new Response(response.body, { status: response.status, headers });
   });
@@ -75,6 +78,12 @@ function createWindow({ fixture, hidden = false } = {}) {
       return fn(...args);
     });
   }
+  const overlay = createOverlay(root, fixture ? 0 : 3939);
+  win.on('closed', overlay.close);
+  handle('overlay', (value) => overlay.configure(value));
+  handle('copyOverlay', (url) => {
+    if (url === 'http://127.0.0.1:3939/overlay') require('electron').clipboard.writeText(url);
+  });
   function sessionFor(p) {
     if (!sessions.has(p)) {
       const ses = session.fromPartition((fixture ? 'test-' : 'persist:moderator-') + p);
@@ -209,6 +218,7 @@ function createWindow({ fixture, hidden = false } = {}) {
       .map((p) => target(p, names[p]));
     for (const p of Object.keys(sites)) {
       const item = entries.find((t) => t.p === p);
+      if (configured.get(p)?.chat !== item?.chat) overlay.clear(p);
       if (!item) {
         configured.delete(p);
         drop(p);
@@ -247,6 +257,7 @@ function createWindow({ fixture, hidden = false } = {}) {
     // Only the first reader on each navigation can publish for this chat.
     item.reader ??= data.reader;
     if (data.reader !== item.reader) return;
+    overlay.ingest(item.key, item.channel, data.items);
     send({
       reader: item.reader,
       items: data.items,

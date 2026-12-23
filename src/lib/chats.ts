@@ -14,6 +14,16 @@ export type Message = {
   nativeId?: string;
   author: string;
   body: string;
+  color?: string;
+  parts?: (string | { src: string; alt: string })[];
+  badges?: {
+    member?: boolean;
+    src?: string;
+    alt: string;
+    path?: string;
+    viewBox?: string;
+    fill?: string;
+  }[];
   time: number;
   role?: string;
   removed?: boolean;
@@ -61,6 +71,26 @@ export function parse(p: Platform, value: string) {
   if (!(p === 'kick' ? /^[a-z\d_-]{1,40}$/ : /^\w{1,25}$/).test(name))
     throw Error('Enter a ' + names[p] + ' channel name or URL.');
   return { name, url: sites[p] + 'popout/' + name + '/chat' };
+}
+
+export function previewMember(messages: Message[], link: string) {
+  if (!link.trim()) return;
+  let channel;
+  try {
+    channel = parse('youtube', link).name;
+  } catch {
+    return;
+  }
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.platform !== 'youtube' || m.channel !== channel || m.removed) continue;
+    const icon = m.badges?.find(
+      (b) =>
+        b.src &&
+        (b.member || /\bmember\b/i.test(b.alt) || (m.role === 'member' && m.badges?.length === 1))
+    );
+    if (icon) return icon;
+  }
 }
 
 // Keep Twitch and Kick inputs as entered. YouTube links expire with the session.

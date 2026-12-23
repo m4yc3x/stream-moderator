@@ -13,6 +13,8 @@ type Update = {
   wide?: boolean;
 };
 type Studio = {
+  overlay(value: import('./overlay').Options): Promise<string>;
+  copyOverlay(url: string): Promise<void>;
   setSources(names: Partial<Record<Platform, string>>, p: Platform | null): Promise<void>;
   showPlayer(p: Platform | null): Promise<void>;
   account(p: Platform | null): Promise<void>;

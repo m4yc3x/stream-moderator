@@ -1,5 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('studio', {
+  overlay: (value) => ipcRenderer.invoke('overlay', value),
+  copyOverlay: (url) => ipcRenderer.invoke('copyOverlay', url),
   setSources: (sources, watch) => ipcRenderer.invoke('sources', sources, watch),
   showPlayer: (p) => ipcRenderer.invoke('play', p),
   account: (p) => ipcRenderer.invoke('account', p),

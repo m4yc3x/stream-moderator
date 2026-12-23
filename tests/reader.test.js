@@ -73,3 +73,42 @@ test('YouTube opens the actual menu and tracks native deletion', async (t) => {
   assert.equal(messages[1].removed, true);
   assert.match(locate(), /left the live chat/);
 });
+for (const [platform, domain] of Object.entries({
+  youtube: 'yt3.ggpht.com',
+  twitch: 'static-cdn.jtvnw.net',
+  kick: 'files.kick.com'
+})) {
+  test(platform + ' preserves lazy custom emoji, badge and author color', async (t) => {
+    const { doc, messages } = await start(t, platform);
+    const author = doc.querySelector('#author-name,.chat-author__display-name,button.font-bold');
+    author.style.color = 'rgb(81, 230, 153)';
+    author.insertAdjacentHTML(
+      'beforebegin',
+      '<span id="author-badges"><img alt="Member" src="https://' + domain + '/badge"></span>'
+    );
+    const img = doc.querySelector('#message img,.chat-image') || doc.createElement('img');
+    if (!img.isConnected) author.nextElementSibling.append(img);
+    img.alt = ':win_one:';
+    img.src = 'https://' + domain + '/animated.gif';
+    await new Promise((r) => setTimeout(r, 150));
+    const m = messages.at(-1);
+    assert.equal(m.color, 'rgb(81, 230, 153)');
+    assert.equal(m.badges[0].alt, 'Member');
+    assert.equal(m.parts.at(-1).src, img.src);
+    assert.ok(m.body.includes(':win_one:'));
+    img.src = 'https://tracking.invalid/pixel';
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(messages.at(-1).parts, undefined);
+  });
+}
+test('YouTube selects Live chat when the menu starts on Top chat', async (t) => {
+  const { doc } = await start(t, 'youtube');
+  doc.body.insertAdjacentHTML(
+    'afterbegin',
+    '<yt-live-chat-header-renderer><yt-sort-filter-sub-menu-renderer><button id="trigger"><span id="label">Top chat</span></button><tp-yt-paper-item>Live chat</tp-yt-paper-item></yt-sort-filter-sub-menu-renderer></yt-live-chat-header-renderer>'
+  );
+  let selected = false;
+  doc.querySelector('tp-yt-paper-item').onclick = () => (selected = true);
+  await new Promise((r) => setTimeout(r, 600));
+  assert.equal(selected, true);
+});

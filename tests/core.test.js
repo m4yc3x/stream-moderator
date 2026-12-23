@@ -87,3 +87,15 @@ test('matching IDs and identical comments stay with their own platform and chann
   const extra = { ...another, nativeId: '2', id: '2' };
   assert.deepEqual(merge([first, another], [extra], 1), [first, extra]);
 });
+
+test('preview membership icon follows only the selected YouTube stream', async () => {
+  const { previewMember } = await import('../src/lib/chats.ts');
+  const badge = { member: true, alt: 'Loyalty', src: 'https://yt3.ggpht.com/one' };
+  const rows = [
+    { platform: 'youtube', channel: 'abcdefghijk', badges: [badge] },
+    { platform: 'youtube', channel: '12345678901', badges: [{ src: 'other', alt: 'Moderator' }] }
+  ];
+  assert.equal(previewMember(rows, 'https://youtu.be/abcdefghijk'), badge);
+  for (const link of ['', 'invalid', '12345678901'])
+    assert.equal(previewMember(rows, link), undefined);
+});

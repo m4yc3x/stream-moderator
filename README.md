@@ -17,6 +17,12 @@ npm start
 
 Sign in and add your streams under **Channels**. Twitch and Kick reconnect automatically. Add the current YouTube live link each session to enable its player.
 
+## OBS chat overlay
+
+In **Channels → OBS chat overlay**, enable the local browser source and select **Copy URL**. In OBS, add a **Browser** source, paste `http://127.0.0.1:3939/overlay`, and try 480 × 900. Keep Stream Moderator running on the same computer. The overlay is transparent and stays empty until it has messages.
+
+Adjust cards, names, badges, emotes and timing in the preview. Changes save automatically. Display delay gives you time to moderate before messages appear. Deletions take effect when the platform reports them. Pausing or filtering your workspace leaves OBS live. Check that YouTube shows **Live chat** if the automatic switch from Top chat doesn't work.
+
 ## Merged
 
 ![Live video and YouTube chat beside a chronological feed with platform labels and filters](docs/merged.png)
